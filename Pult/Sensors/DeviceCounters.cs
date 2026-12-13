@@ -64,6 +64,10 @@ sealed class Nvidia : IDisposable
     [DllImport(Dll)] static extern int nvmlDeviceGetTemperature(IntPtr device, uint sensor, out uint temp);
     [DllImport(Dll)] static extern int nvmlDeviceGetMemoryInfo(IntPtr device, out Memory info);
     [DllImport(Dll)] static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint milliwatts);
+    [DllImport(Dll)] static extern int nvmlDeviceGetClockInfo(IntPtr device, uint clock, out uint mhz);
+    [DllImport(Dll)] static extern int nvmlDeviceGetFanSpeed(IntPtr device, out uint percent);
+    [DllImport(Dll)] static extern int nvmlDeviceGetEncoderUtilization(IntPtr device, out uint percent, out uint period);
+    [DllImport(Dll)] static extern int nvmlDeviceGetDecoderUtilization(IntPtr device, out uint percent, out uint period);
     [DllImport(Dll)] static extern int nvmlShutdown();
     readonly IntPtr device;
     readonly bool initialized;
@@ -77,17 +81,55 @@ sealed class Nvidia : IDisposable
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { }
     }
-    public void Read(Dictionary<string, Reading> values)
+    public void Read(Dictionary<string, Reading> values, Func<Source,bool> needs)
     {
         if (device == IntPtr.Zero) return;
-        try
+        void ReadOptional(Action sample)
         {
-            if (nvmlDeviceGetUtilizationRates(device, out var load) == 0) values["Gpu"] = new(load.Gpu);
-            if (nvmlDeviceGetMemoryInfo(device, out var mem) == 0) values["Vram"] = new(mem.Used / 1073741824d);
-            if (nvmlDeviceGetTemperature(device, 0, out var t) == 0) values["Temperature"] = new(t);
-            if (nvmlDeviceGetPowerUsage(device, out var power) == 0) values["Power"] = new(power / 1000d);
+            try { sample(); }
+            catch (EntryPointNotFoundException) { } // Older drivers may omit individual sensors.
         }
-        catch (EntryPointNotFoundException) { }
+        if (needs(Source.Gpu) || needs(Source.MemoryBus)) ReadOptional(() =>
+        {
+            if (nvmlDeviceGetUtilizationRates(device, out var load) != 0) return;
+            values["Gpu"] = new(load.Gpu);
+            values["MemoryBus"] = new(load.Memory);
+        });
+        if (needs(Source.Vram) || needs(Source.VramPercent) || needs(Source.VramFree)) ReadOptional(() =>
+        {
+            if (nvmlDeviceGetMemoryInfo(device, out var mem) != 0 || mem.Total == 0) return;
+            values["Vram"] = new(mem.Used / 1073741824d);
+            values["VramFree"] = new(mem.Free / 1073741824d);
+            values["VramPercent"] = new(100d * mem.Used / mem.Total);
+        });
+        if (needs(Source.Temperature)) ReadOptional(() =>
+        {
+            if (nvmlDeviceGetTemperature(device, 0, out var t) == 0) values["Temperature"] = new(t);
+        });
+        if (needs(Source.Power)) ReadOptional(() =>
+        {
+            if (nvmlDeviceGetPowerUsage(device, out var power) == 0) values["Power"] = new(power / 1000d);
+        });
+        if (needs(Source.GpuClock)) ReadOptional(() =>
+        {
+            if (nvmlDeviceGetClockInfo(device, 0, out var clock) == 0) values["GpuClock"] = new(clock);
+        });
+        if (needs(Source.MemoryClock)) ReadOptional(() =>
+        {
+            if (nvmlDeviceGetClockInfo(device, 2, out var clock) == 0) values["MemoryClock"] = new(clock);
+        });
+        if (needs(Source.Fan)) ReadOptional(() =>
+        {
+            if (nvmlDeviceGetFanSpeed(device, out var fan) == 0) values["Fan"] = new(fan);
+        });
+        if (needs(Source.Encode)) ReadOptional(() =>
+        {
+            if (nvmlDeviceGetEncoderUtilization(device, out var rate, out _) == 0) values["Encode"] = new(rate);
+        });
+        if (needs(Source.Decode)) ReadOptional(() =>
+        {
+            if (nvmlDeviceGetDecoderUtilization(device, out var rate, out _) == 0) values["Decode"] = new(rate);
+        });
     }
     public void Dispose() { if (initialized) nvmlShutdown(); }
 }

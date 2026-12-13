@@ -7,7 +7,14 @@ enum Meter { Value, Graph, Bar, Ring }
 enum Source
 {
     Fps, FrameTime, Low, Cpu, Gpu, Temperature, Vram, Power, Memory, MemoryPercent,
-    Download, Upload, Ping, Battery, Clock, Date, Session, Uptime, Text, Json, Counter
+    Download, Upload, Ping, Battery, Clock, Date, Session, Uptime, Text, Json, Counter,
+    AverageFps, PointLow, FrameP99, FrameMax, SlowFrames,
+    CpuClock, CpuPeak, CpuThread, CpuKernel, CpuQueue,
+    AppCpu, AppRam, AppThreads,
+    GpuClock, MemoryClock, Fan, VramPercent, VramFree, MemoryBus, Encode, Decode,
+    MemoryFree, CommitSize, CommitPercent, PagesIn,
+    DiskRead, DiskWrite, DiskReads, DiskWrites, DiskLatency, DiskFree,
+    Jitter, Loss, Processes, Threads
 }
 
 record Sensor(Source Id, string Name, string Label, string Unit, string Icon, string Color,
@@ -37,10 +44,68 @@ record Sensor(Source Id, string Name, string Label, string Unit, string Icon, st
         new(Source.Uptime, "Время работы ПК", "", "", "timer", Snow),
         new(Source.Text, "Свой текст", "", "", "text", Snow),
         new(Source.Json, "Значение из JSON", "DATA", "", "braces", Mint, 100, 1),
-        new(Source.Counter, "Счётчик Windows", "PDH", "", "chart", Blue, 100, 1)
+        new(Source.Counter, "Счётчик Windows", "PDH", "", "chart", Blue, 100, 1),
+        new(Source.AverageFps, "Средний FPS за 5 с", "AVG", "FPS", "pulse", Lime, 240, 0, 139),
+        new(Source.PointLow, "0,1% Low", "0.1% LOW", "", "chart", Lime, 240, 0, 82),
+        new(Source.FrameP99, "Время кадра · P99", "P99", "мс", "timer", Lime, 35, 1, 10.8),
+        new(Source.FrameMax, "Самый долгий кадр", "MAX FT", "мс", "timer", Lime, 50, 1, 21.3),
+        new(Source.SlowFrames, "Кадры дольше 33,3 мс", "SLOW", "%", "pulse", Lime, 100, 2, 1.4),
+        new(Source.CpuClock, "Частота CPU (Windows)", "CPU", "МГц", "chip", Blue, 6000, 0, 4300),
+        new(Source.CpuPeak, "Самый загруженный поток CPU", "PEAK", "%", "chip", Blue, Sample: 82),
+        new(Source.CpuThread, "Логический процессор", "CPU 0", "%", "chip", Blue, Sample: 64),
+        new(Source.CpuKernel, "Загрузка CPU в режиме ядра", "KERNEL", "%", "chip", Blue, Sample: 12),
+        new(Source.CpuQueue, "Очередь процессора", "QUEUE", "", "chip", Blue, 16, 0, 2),
+        new(Source.AppCpu, "CPU активного процесса", "APP CPU", "%", "monitor", Mint, Sample: 38),
+        new(Source.AppRam, "Память активного процесса", "APP RAM", "ГБ", "monitor", Mint, 16, 2, 4.7),
+        new(Source.AppThreads, "Потоки активного процесса", "APP THR", "", "monitor", Mint, 256, 0, 82),
+        new(Source.GpuClock, "Частота ядра GPU", "GPU", "МГц", "gpu", Lilac, 3500, 0, 2475),
+        new(Source.MemoryClock, "Частота видеопамяти", "VRAM", "МГц", "memory", Lilac, 16000, 0, 9501),
+        new(Source.Fan, "Скорость вентилятора GPU", "FAN", "%", "fan", Lilac, Sample: 55),
+        new(Source.VramPercent, "Загрузка видеопамяти", "VRAM", "%", "memory", Lilac, Sample: 69),
+        new(Source.VramFree, "Свободная видеопамять", "FREE", "ГБ", "memory", Lilac, 16, 1, 3.2),
+        new(Source.MemoryBus, "Активность памяти GPU", "MEM IO", "%", "gpu", Lilac, Sample: 36),
+        new(Source.Encode, "Кодирование видео", "ENC", "%", "gpu", Lilac, Sample: 21),
+        new(Source.Decode, "Декодирование видео", "DEC", "%", "gpu", Lilac, Sample: 15),
+        new(Source.MemoryFree, "Доступная память", "FREE", "ГБ", "memory", Orange, 32, 1, 19.6),
+        new(Source.CommitSize, "Выделенная память", "COMMIT", "ГБ", "memory", Orange, 48, 1, 21.2),
+        new(Source.CommitPercent, "Использование лимита памяти", "COMMIT", "%", "memory", Orange, Sample: 49),
+        new(Source.PagesIn, "Страницы памяти с диска", "PAGES", "стр/с", "memory", Orange, 2000, 0, 160),
+        new(Source.DiskRead, "Скорость чтения", "READ", "МБ/с", "disk", Pink, 1000, 1, 143.5),
+        new(Source.DiskWrite, "Скорость записи", "WRITE", "МБ/с", "disk", Pink, 1000, 1, 52.3),
+        new(Source.DiskReads, "Операции чтения", "READ", "IOPS", "disk", Pink, 10000, 0, 1502),
+        new(Source.DiskWrites, "Операции записи", "WRITE", "IOPS", "disk", Pink, 10000, 0, 920),
+        new(Source.DiskLatency, "Средняя задержка диска", "DISK", "мс", "timer", Pink, 20, 2, 1.52),
+        new(Source.DiskFree, "Свободно на системном диске", "FREE", "ГБ", "disk", Pink, 1000, 1, 228.6),
+        new(Source.Jitter, "Колебания пинга", "JITTER", "мс", "signal", Mint, 50, 1, 3.4),
+        new(Source.Loss, "Потери ICMP", "LOSS", "%", "signal", Mint, 100, 1, 3.3),
+        new(Source.Processes, "Процессы Windows", "PROC", "", "layers", Snow, 500, 0, 178),
+        new(Source.Threads, "Потоки Windows", "THR", "", "layers", Snow, 6000, 0, 2716)
     ];
     public bool IsText => Id is Source.Text or Source.Clock or Source.Date or Source.Uptime or Source.Session;
-    public bool Frames => Id is Source.Fps or Source.FrameTime or Source.Low;
+    public bool Frames => Id is Source.Fps or Source.FrameTime or Source.Low or >= Source.AverageFps and <= Source.SlowFrames;
+    public bool Host => Id is Source.Ping or Source.Jitter or Source.Loss;
+    public bool Custom => Id is Source.Text or Source.Json or Source.Counter;
+    public string Category => Id switch
+    {
+        _ when Frames => "Кадры",
+        Source.Cpu or >= Source.CpuClock and <= Source.CpuQueue => "Процессор",
+        >= Source.Gpu and <= Source.Power or >= Source.GpuClock and <= Source.Decode => "Видеокарта",
+        Source.Memory or Source.MemoryPercent or >= Source.MemoryFree and <= Source.PagesIn => "Память",
+        Source.Download or Source.Upload or Source.Ping or Source.Jitter or Source.Loss => "Сеть",
+        >= Source.AppCpu and <= Source.AppThreads => "Активное приложение",
+        >= Source.DiskRead and <= Source.DiskFree => "Диски",
+        _ when Custom => "Свои данные",
+        _ => "Система и время"
+    };
+    string Keywords => Category switch
+    {
+        "Кадры" => "FPS", "Видеокарта" => "GPU", "Память" => "RAM", "Процессор" => "CPU",
+        "Сеть" => "network", "Диски" => "disk", _ => ""
+    };
+    public bool Matches(string query) => $"{Name} {Label} {Category} {Unit} {Id} {Keywords}".Replace(',','.')
+        .Contains(query.Trim().Replace(',','.'), StringComparison.OrdinalIgnoreCase);
+    public static readonly Sensor[] Catalog = All.GroupBy(s => s.Category).OrderBy(g => g.First().Custom)
+        .SelectMany(g => g).ToArray();
     public static Sensor Get(Source id) => All[(int)id];
 }
 
@@ -74,8 +139,8 @@ sealed class Widget
     public int Width { get; set; } = 420;
     public int Height { get; set; } = 84;
     [JsonIgnore] public Sensor Info => Sensor.Get(Source);
-    [JsonIgnore] public string Key => Source is Source.Json or Source.Counter or Source.Text or Source.Ping
-        ? $"{Source}:{(Source == Source.Ping ? Input.Trim() : Input)}" : Source.ToString();
+    [JsonIgnore] public string Key => Info.Host || Info.Custom || Source == Source.CpuThread
+        ? $"{Source}:{(Info.Host ? Input.Trim() : Input)}" : Source.ToString();
     public Widget Clone() => (Widget)MemberwiseClone();
     public void SetSource(Source id)
     {
@@ -88,6 +153,7 @@ sealed class Widget
         Input = id switch
         {
             Source.Text => "Мой текст",
+            Source.CpuThread => "0",
             Source.Json => "game.score",
             Source.Counter => @"\Processor(_Total)\% Processor Time",
             _ => ""
@@ -189,6 +255,11 @@ sealed class Preferences
     public bool Grid { get; set; }
     public bool HideEditor { get; set; } = true;
     public bool AutoRequestFps { get; set; } = true;
+    public List<string> RecentColors { get; set; } = [];
+    public void RememberColor(string hex)
+    {
+        RecentColors = RecentColors.Prepend(hex).Distinct(StringComparer.OrdinalIgnoreCase).Take(10).ToList();
+    }
     public bool MinimizeOnClose { get; set; }
     public int Background { get; set; }
     [JsonIgnore] public Profile Current => Profiles[Active];
@@ -196,6 +267,7 @@ sealed class Preferences
     {
         if (Profiles is not {Count: > 0 and <= 64} || Profiles.Any(x => x == null)) throw new InvalidDataException();
         foreach (var profile in Profiles) profile.Validate();
+        RecentColors = (RecentColors ?? []).Where(Widget.IsColor).Distinct(StringComparer.OrdinalIgnoreCase).Take(10).ToList();
         Active = Math.Clamp(Active, 0, Profiles.Count - 1);
         if (!new[]{250,500,1000,2000,5000}.Contains(Interval)) Interval = 1000;
         ToggleKey = Math.Clamp(ToggleKey, 1, 12); EditorKey = Math.Clamp(EditorKey, 1, 12);

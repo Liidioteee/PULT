@@ -123,6 +123,8 @@ static class UI
     static readonly Dictionary<string,string> Paths = new()
     {
         ["pulse"]="M2,12 H7 L10,3 14,21 17,12 H22",
+        ["disk"]="M3,13 L6,5 H18 L21,13 V19 H3Z M3,13 H21 M16,16 H17",
+        ["fan"]="M12,12 C-3,9 10,-4 12,12 C15,-3 28,10 12,12 C27,15 14,28 12,12 C9,27 -4,14 12,12Z",
         ["chip"]="M5,5 H19 V19 H5Z M9,9 H15 V15 H9Z M9,2 V5 M15,2 V5 M9,19 V22 M15,19 V22 M2,9 H5 M2,15 H5 M19,9 H22 M19,15 H22",
         ["gpu"]="M2,5 H22 V17 H2Z M6,17 V20 H15 V17 M12,11 A3,3 0 1 1 6,11 A3,3 0 1 1 12,11 M16,9 H19 M16,13 H19",
         ["memory"]="M2,6 H22 V17 H2Z M6,10 V13 M10,10 V13 M14,10 V13 M18,10 V13 M6,17 V20 M10,17 V20 M14,17 V20 M18,17 V20",

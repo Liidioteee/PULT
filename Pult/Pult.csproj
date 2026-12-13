@@ -10,7 +10,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\Pult.ico</ApplicationIcon>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>PULT</Product>
     <Company>Pult</Company>
     <Description>Пульт игровых виджетов</Description>

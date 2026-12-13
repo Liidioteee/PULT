@@ -20,8 +20,42 @@ namespace Pult.Tests;
 public class Checks(ITestOutputHelper log)
 {
     [Fact]
+    public void ColorConversionsKeepRgbAndHueAtTheEdges()
+    {
+        for (int r = 0;r <= 255;r += 17)
+            for (int g = 0;g <= 255;g += 17)
+                for (int b = 0;b <= 255;b += 17)
+                {
+                    var c = Color.FromRgb((byte)r,(byte)g,(byte)b);
+                    Assert.Equal(c,Hsv.FromRgb(c).Rgb());
+                }
+        Assert.Equal("#FF0000",new Hsv(1,1,1).Hex);
+        Assert.Equal(.35,Hsv.FromRgb(Colors.Black,.35).Hue);
+    }
+
+    [Fact]
+    public void RecentColorsAreUniqueBoundedAndPersisted()
+    {
+        Preferences prefs = new();
+        for (int i=0;i<14;i++) prefs.RememberColor($"#0000{i:X2}");
+        prefs.RememberColor("#00000a");
+        prefs.RecentColors.Insert(0,"bad");
+        var saved=Store.Unpack<Preferences>(Store.Pack(prefs));
+        saved.Validate();
+        Assert.Equal(10,saved.RecentColors.Count);
+        Assert.Equal("#00000a",saved.RecentColors.First());
+        Assert.DoesNotContain("#00000A",saved.RecentColors);
+    }
+
+    [Fact]
     public void SensorListIsConsistent()
     {
+        Assert.Equal(Enum.GetValues<Source>().Length, Sensor.Catalog.Distinct().Count());
+        Assert.Equal(20,(int)Source.Counter);
+        Assert.True(Sensor.Get(Source.PointLow).Matches("0.1%"));
+        Assert.True(Sensor.Get(Source.Decode).Matches("gpu"));
+        Assert.All(Sensor.All.Where(s=>s.Frames),s=>Assert.True(s.Matches("FPS")));
+        Assert.Equal(8,Sensor.All.Count(s => s.Frames));
         foreach (Source id in Enum.GetValues<Source>())
         {
             var widget = Widget.Create(id);
@@ -161,21 +195,73 @@ public class Checks(ITestOutputHelper log)
         {
             await pipe.WaitForConnectionAsync().WaitAsync(TimeSpan.FromSeconds(6));
             var sample=await FrameAccess.Exchange(pipe,false);
-            Assert.Null(sample.Fps);
+            Assert.Null(sample.Data);
             Assert.NotEmpty(sample.Status);
         }
         await worker.WaitAsync(TimeSpan.FromSeconds(3));
     }
     [Fact]
+    public void FrameStatisticsUseSeparateWindows()
+    {
+        var frames = new FrameSeries();
+        frames.Add("Application,ProcessID,SwapChainAddress,MsBetweenPresents",0,5);
+        frames.Add("test,5,A,70",0,5);
+        for (int i=1;i<999;i++) frames.Add("test,5,A,10",i*10,5);
+        Assert.Null(frames.Read(9980)!.Value.PointLow);
+        frames.Add("test,5,A,40",9990,5);
+        var data=frames.Read(9990)!.Value;
+        Assert.Equal(1000d/70,data.PointLow!.Value,4);
+        Assert.Equal(10,data.P99);
+        Assert.Equal(40,data.Maximum);
+        Assert.Equal(100d/501,data.SlowPercent,4);
+        Assert.Equal(501000d/5040,data.Average,4);
+    }
+
+    [Fact]
+    public void PingHistoryCountsOnlyCompletedProbesAndAgesOutLosses()
+    {
+        var p=new PingHistory();
+        Assert.Null(p.Loss);
+        p.Record(12); p.Record(null);
+        Assert.Equal(50,p.Loss);
+        Assert.Null(p.Jitter);
+        p.Record(18); p.Record(16);
+        Assert.Equal(4,p.Jitter);
+        for (int i=0;i<30;i++) p.Record(18);
+        Assert.Equal(0,p.Loss);
+        Assert.Equal(0,p.Jitter);
+        Assert.Equal("Loss:localhost", new Widget { Source=Source.Loss,Input=" localhost " }.Key);
+    }
+
+    [Fact]
+    public void CountersIgnoreTotalForPeakAndConvertUnits()
+    {
+        Dictionary<string,Reading> result = [];
+        SystemMetrics.Read(result, _=>true, path => path switch
+        {
+            @"\Processor(*)\% Processor Time" => new() { ["_Total"]=99,["0"]=12,["1"]=87 },
+            @"\PhysicalDisk(_Total)\Disk Read Bytes/sec" => new() { ["_Total"]=3_200_000 },
+            @"\PhysicalDisk(_Total)\Avg. Disk sec/Transfer" => new() { ["_Total"]=.0015 },
+            _ => []
+        });
+        Assert.Equal(87,result["CpuPeak"].Number);
+        Assert.Equal(12,result["CpuThread:0"].Number);
+        Assert.Equal("3.2",result["DiskRead"].Format(1));
+        Assert.Equal("1.50",result["DiskLatency"].Format(2));
+    }
+
+    [Fact]
     public void SamplesRealSystemCounters()
     {
         using var sampler = new Sampler();
-        Widget[] items = [Widget.Create(Source.Cpu),Widget.Create(Source.Memory),Widget.Create(Source.Counter),
-            Widget.Create(Source.Gpu),Widget.Create(Source.Temperature)];
+        var items = Sensor.All.Where(s=>!s.Host && !s.Custom).Select(s=>Widget.Create(s.Id))
+            .Append(Widget.Create(Source.Counter)).ToArray();
         sampler.Sample(items,false,false);
         Thread.Sleep(500);
         var values=sampler.Sample(items,false,false);
-        foreach (var w in items) log.WriteLine($"{w.Source} {values.GetValueOrDefault(w.Key).Format(w.Precision)}");
+        foreach (var w in items)
+            log.WriteLine($"{w.Source} {values.GetValueOrDefault(w.Key).Format(w.Precision)}");
+        Assert.True(values["MemoryFree"].Number>0);
         Assert.True(values["Memory"].Number>0);
         Assert.InRange(values["Cpu"].Number!.Value,0,100);
     }
@@ -195,19 +281,20 @@ public class Checks(ITestOutputHelper log)
                 var window = new MainWindow(prefs,true){ Width=1440,Height=880, ShowActivated=false,ShowInTaskbar=false };
                 app.MainWindow=window;
                 window.Show();
-                void Render(string name)
+                void Render(string name, Window? target = null)
                 {
-                    var root = (FrameworkElement)window.Content;
+                    var surface=target ?? window;
+                    var root = (FrameworkElement)surface.Content;
                     for (int attempt=0;attempt<10;attempt++)
                     {
-                        window.UpdateLayout();
+                        surface.UpdateLayout();
                         window.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
-                        if (root.IsMeasureValid && root.IsArrangeValid && Find<ComboBox>(window).Any()) break;
+                        if (root.IsMeasureValid && root.IsArrangeValid) break;
                     }
                     string? folder=Environment.GetEnvironmentVariable("PULT_TEST_OUTPUT");
                     if (string.IsNullOrEmpty(folder)) return;
-                    var image=new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);
-                    image.Render((Visual)window.Content);
+                    var image=new RenderTargetBitmap((int)surface.ActualWidth,(int)surface.ActualHeight,96,96,PixelFormats.Pbgra32);
+                    image.Render(root);
                     var png=new PngBitmapEncoder();
                     png.Frames.Add(BitmapFrame.Create(image));
                     using var file=File.Create(Path.Combine(folder,name+".png")); png.Save(file);
@@ -225,6 +312,55 @@ public class Checks(ITestOutputHelper log)
                     window.UpdateLayout();
                 }
                 Render("Editor");
+                void Pick(string hint, bool accept)
+                {
+                    Exception? failure = null;
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(() =>
+                    {
+                        var d = window.OwnedWindows.OfType<Window>().Single();
+                        try
+                        {
+                            d.UpdateLayout();
+                            var inputs=Find<TextBox>(d).ToDictionary(b=>b.Name);
+                            var confirm=Find<Button>(d).Single(b=>b.IsDefault);
+                            var surfaces=Find<ColorSurface>(d).ToArray();
+                            Assert.Equal(2,surfaces.Length);
+                            surfaces[1].Pick(new Point(surfaces[1].ActualWidth/3,0));
+                            surfaces[0].Pick(new Point(surfaces[0].ActualWidth,0));
+                            Assert.Equal("#00FF00",inputs["Hex"].Text);
+                            inputs["G"].Text="256";
+                            Assert.False(confirm.IsEnabled);
+                            inputs["G"].Text="120";
+                            Assert.Equal("#007800",inputs["Hex"].Text);
+                            inputs["Hex"].Text="nothex";
+                            Assert.False(confirm.IsEnabled);
+                            inputs["Hex"].Text="#52C2FE";
+                            Assert.Equal("254",inputs["B"].Text);
+                            Assert.True(confirm.IsEnabled);
+                            if (hint=="Цвет акцента" && accept) Render("Palette",d);
+                            if (hint=="Цвет фона") Render("PaletteRecent",d);
+                            if (accept) confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            else d.Close();
+                        }
+                        catch (Exception ex) { failure=ex; d.Close(); }
+                    }));
+                    Click(hint);
+                    Assert.Null(failure);
+                }
+                var original = Store.Pack(prefs);
+                Pick("Цвет акцента",false);
+                Assert.Equal(original,Store.Pack(prefs));
+                Pick("Цвет акцента",true);
+                Assert.Equal("#52C2FE",prefs.Current.Widgets[0].Accent);
+                Assert.Equal("#52C2FE",Assert.Single(prefs.RecentColors));
+                Pick("Цвет фона",false);
+                Pick("Цвет значения",false);
+                Click("Отменить");
+                Assert.Equal(Sensor.Lime,prefs.Current.Widgets[0].Accent);
+                prefs.Current.Widgets[0].Alert=true;
+                window.Navigate(0); window.UpdateLayout();
+                Pick("Цвет предупреждения",false);
+                prefs.Current.Widgets[0].Alert=false;
                 Click("Дублировать");
                 Assert.Equal(7,prefs.Current.Widgets.Count);
                 Click("Отменить");
@@ -248,6 +384,11 @@ public class Checks(ITestOutputHelper log)
                 window.UpdateLayout();
                 window.Dispatcher.Invoke(()=>{},DispatcherPriority.ApplicationIdle);
                 window.Navigate(1); Render("Sensors");
+                var search=Find<TextBox>(window).Single();
+                search.Text="IOPS";
+                window.UpdateLayout();
+                Assert.Equal(2,Find<Button>(window).Count(b=>b.ToolTip?.ToString()=="Добавить на холст"));
+                search.Text="";
                 Assert.DoesNotContain(Find<Button>(window),b=>b.IsVisible && b.Content?.ToString()=="Разрешить доступ к FPS");
                 window.Navigate(2); Render("Settings");
                 var automatic = Find<CheckBox>(window).Single(c => c.Content.ToString()!.Contains("доступ к FPS"));
@@ -291,7 +432,7 @@ public class Checks(ITestOutputHelper log)
         }) {IsBackground=true};
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(25000));
+        Assert.True(thread.Join(45000));
         Assert.Null(error);
     }
 }

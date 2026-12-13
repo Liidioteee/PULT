@@ -12,7 +12,7 @@
 
 ```powershell
 dotnet test Pult.slnx -m:1 -c Release
-.\build.ps1 -Tag v1.1.0
+.\build.ps1 -Tag v1.2.0
 .\installer\Test-Setup.ps1
 ```
 

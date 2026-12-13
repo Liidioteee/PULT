@@ -80,7 +80,7 @@ try {
         $data = [byte[]]::new($length)
         $null = $pipe.ReadExactlyAsync($data,0,$length,$timeout.Token).AsTask().GetAwaiter().GetResult()
         $reply = [Text.Encoding]::UTF8.GetString($data) | ConvertFrom-Json
-        if (!$reply.Status -or $null -ne $reply.Fps) { throw 'Unexpected worker response' }
+        if (!$reply.Status -or $null -ne $reply.Data) { throw 'Unexpected worker response' }
     } finally { $pipe.Dispose(); $timeout.Dispose() }
     if (!$worker.WaitForExit(8000) -or $worker.ExitCode -ne 0) { throw 'FPS worker did not exit cleanly' }
     Write-Host 'Installed FPS worker launch, IPC and exit OK'

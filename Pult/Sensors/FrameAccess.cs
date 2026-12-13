@@ -31,7 +31,7 @@ sealed class FrameAccess : IDisposable
     public bool Connected => worker?.IsConnected == true;
     public bool AccessDenied => !Connected && local.AccessDenied;
     static string Name(Guid id) => "Pult.Frames." + id.ToString("N");
-    internal record Sample(string Status, double? Fps, double? Ms, double? Low);
+    internal record Sample(string Status, FrameStats? Data);
 
     public async Task<string> Request()
     {
@@ -60,7 +60,7 @@ sealed class FrameAccess : IDisposable
         finally { if (worker != pipe) pipe?.Dispose(); }
     }
 
-    public (double Fps, double Ms, double? Low)? Update(bool enabled)
+    public FrameStats? Update(bool enabled)
     {
         if (worker == null)
         {
@@ -73,7 +73,7 @@ sealed class FrameAccess : IDisposable
         {
             var sample = Exchange(worker, enabled).GetAwaiter().GetResult();
             Status = "Модуль FPS подключён · " + sample.Status;
-            if (sample.Fps is double fps && sample.Ms is double ms) return (fps,ms,sample.Low);
+            return sample.Data;
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or JsonException or InvalidOperationException)
         {
@@ -111,7 +111,7 @@ sealed class FrameAccess : IDisposable
                 int request = pipe.ReadByte();
                 if (request is not (0 or 1)) break;
                 var data = frames.Update(request != 0, editor);
-                var sample = new Sample(frames.Status,data?.Fps,data?.Ms,data?.Low);
+                var sample = new Sample(frames.Status,data);
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(sample);
                 pipe.Write(BitConverter.GetBytes(bytes.Length));
                 pipe.Write(bytes);

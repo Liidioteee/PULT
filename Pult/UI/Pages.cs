@@ -22,17 +22,34 @@ sealed partial class MainWindow
     ScrollViewer SensorsPage()
     {
         frameNote = T("",12,Muted);
-        readouts.Clear();
-        var rows = new UniformGrid { Columns = 2 };
-        foreach (var sensor in Sensor.All.Where(s => s.Id < Source.Text))
+        var groups = Stack();
+        var sensors = Sensor.Catalog.Where(s => !s.Custom).ToArray();
+        var categories = sensors.Select(s => s.Category).Distinct().Prepend("Все группы").ToArray();
+        int group = 0;
+        var count = T("",12,Muted);
+        void Filter(string query)
         {
-            var w = Widget.Create(sensor.Id);
-            var label = T("—",15,White,true);
-            readouts.Add(w,label);
-            var add = IconButton("plus",() => { Navigate(0); Add(Widget.Create(sensor.Id)); },"Добавить на холст",Green);
-            var row = Split((0,I(sensor.Icon,19,sensor.Color).Space(0,0,10)),(-1,T(sensor.Name)),
-                (0,label),(0,add.Space(12)));
-            rows.Children.Add(Stack(Rule(),row.Space(0,6,0,6)).Space(0,0,22));
+            readouts.Clear();
+            groups.Children.Clear();
+            var visible = sensors.Where(s => (group == 0 || s.Category == categories[group]) && s.Matches(query));
+            foreach (var category in visible.GroupBy(s => s.Category))
+            {
+                var rows = new UniformGrid { Columns = 2 };
+                foreach (var sensor in category)
+                {
+                    var w = Widget.Create(sensor.Id);
+                    var label = T("—",15,White,true);
+                    readouts.Add(w,label);
+                    var add = IconButton("plus",() => { Navigate(0); Add(Widget.Create(sensor.Id)); },"Добавить на холст",Green);
+                    var row = Split((0,I(sensor.Icon,19,sensor.Color).Space(0,0,10)),(-1,T(sensor.Name)),
+                        (0,label),(0,add.Space(12)));
+                    rows.Children.Add(Stack(Rule(),row.Space(0,6,0,6)).Space(0,0,22));
+                }
+                groups.Children.Add(Card(category.Key,rows));
+            }
+            count.Text = $"{readouts.Count} из {sensors.Length}";
+            if (readouts.Count == 0) groups.Children.Add(Paragraph("По вашему запросу датчиков нет.").Space(0,8,0,18));
+            UpdateReadings();
         }
         var folder = Btn("Папка данных",OpenFolder,Store.Folder,FieldColor);
         var file = Stack(Paragraph("Поле game.score прочитает число 42 из файла metrics.json в папке данных. Допускаются числа, строки и логические значения."),
@@ -43,9 +60,13 @@ sealed partial class MainWindow
             retryFrames = true;
             Poll();
         }, "Windows запросит разрешение только для модуля FPS", FieldColor);
-        return Page("Датчики","Текущие показания компьютера. Кнопка «+» добавляет виджет в активный профиль.",
-            Card("Мониторинг",rows,Rule(),Pair(frameNote,accessButton).Space(0,12,0,0)),
-            Card("Доступность показателей",Paragraph("Включите оверлей с виджетом FPS, времени кадра или 1% Low и переключитесь в игру. Если Windows ограничила доступ к ETW, PULT по умолчанию сам запросит разрешение для отдельного модуля FPS. После отмены можно повторить запрос здесь. Температура и мощность доступны с совместимым драйвером NVIDIA. Пинг по умолчанию измеряется до шлюза локальной сети. Прочерк означает отсутствие данных.")),
+        var search = Entry("",Filter);
+        var filter = Select(categories,0,i => { group = i; Filter(search.Text); });
+        Filter("");
+        return Page("Датчики","Кнопка «+» добавляет виджет в профиль. Прочерк означает, что данных пока нет.",
+            Split((-1,Field("Поиск датчика",search).Space(0,0,14)),(260,Field("Группа",filter).Space(0,0,16)),(0,count)),
+            Pair(frameNote,accessButton).Space(0,10,0,16),groups,
+            Card("Доступность показателей",Paragraph("Для статистики кадров включите оверлей с виджетом группы «Кадры» и переключитесь в игру. Если Windows ограничила доступ к ETW, PULT по умолчанию запросит разрешение для модуля FPS. Данные активного приложения доступны при переключении в другое окно. Расширенные датчики GPU требуют совместимого драйвера NVIDIA. Пинг по умолчанию измеряется до шлюза локальной сети.")),
             Card("Данные из других приложений",file));
     }
     void UpdateReadings()

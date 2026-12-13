@@ -3,6 +3,9 @@ using System.Security.Cryptography;
 
 namespace Pult;
 
+readonly record struct FrameStats(double Fps, double Ms, double? Low, double Average,
+    double? PointLow, double? P99, double Maximum, double SlowPercent);
+
 sealed class FrameSeries
 {
     readonly Dictionary<string, Queue<(long At, double Ms)>> samples = [];
@@ -25,10 +28,10 @@ sealed class FrameSeries
         var key = fields[chain];
         if (!samples.TryGetValue(key, out var list)) samples[key] = list = new();
         list.Enqueue((now, ms));
-        while (list.Count > 8192 || list.Peek().At < now - 5000) list.Dequeue();
+        while (list.Count > 8192 || list.Peek().At < now - 30000) list.Dequeue();
     }
 
-    public (double Fps, double Ms, double? Low)? Read(long now)
+    public FrameStats? Read(long now)
     {
         foreach (var key in samples.Where(p => p.Value.Last().At < now - 5000).Select(p => p.Key).ToList())
             samples.Remove(key);
@@ -37,9 +40,15 @@ sealed class FrameSeries
         var recent = main.Where(f => f.At >= now - 1500).ToArray();
         if (recent.Length < 2) return null;
         double mean = recent.Average(f => f.Ms);
-        var window = main.Where(f => f.At >= now - 5000).Select(f => f.Ms).ToArray();
-        var tail = window.OrderDescending().Take((int)Math.Ceiling(window.Length * .01));
-        return (1000 / mean, mean, window.Length >= 100 ? 1000 / tail.Average() : null);
+        var window = main.Where(f => f.At >= now - 5000).Select(f => f.Ms).Order().ToArray();
+        var longWindow = main.Where(f => f.At >= now - 30000).Select(f => f.Ms).ToArray();
+        int count = window.Length;
+        double? low = count >= 100 ? 1000 / window.TakeLast((count + 99) / 100).Average() : null;
+        double? pointLow = longWindow.Length >= 1000
+            ? 1000 / longWindow.OrderDescending().Take((longWindow.Length + 999) / 1000).Average() : null;
+        return new(1000 / mean, mean, low, 1000 / window.Average(), pointLow,
+            count >= 100 ? window[(int)Math.Ceiling(count * .99) - 1] : null, window[^1],
+            100d * window.Count(ms => ms > 33.3) / count);
     }
 }
 
@@ -68,7 +77,7 @@ sealed class FrameMonitor : IDisposable
     public static bool Installed() => File.Exists(Exe) &&
         Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Exe))) == Digest;
 
-    public (double Fps, double Ms, double? Low)? Update(bool enabled, uint editor = 0)
+    public FrameStats? Update(bool enabled, uint editor = 0)
     {
         if (!enabled)
         {
@@ -123,7 +132,7 @@ sealed class FrameMonitor : IDisposable
         }
     }
 
-    (double Fps, double Ms, double? Low)? Exited()
+    FrameStats? Exited()
     {
         // Drain redirected output before deciding whether Windows needs to prompt.
         process!.WaitForExit();

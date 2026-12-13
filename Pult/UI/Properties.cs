@@ -16,11 +16,24 @@ sealed partial class MainWindow
         }
         var span = Span;
         void Adjust(string id) => Commit(id,false);
-        var source = Select(Sensor.All.Select(s => s.Name),(int)w.Source,i => { w.SetSource((Source)i); Commit(); });
+        var source = Select(Sensor.Catalog.Select(s => s.Name),Array.IndexOf(Sensor.Catalog,w.Info),
+            i => { w.SetSource(Sensor.Catalog[i].Id); Commit(); });
         Put(Field("Источник данных",source).Space(0,16,0,14));
+        if (w.Source == Source.CpuThread)
+        {
+            int count = Environment.ProcessorCount;
+            bool found = int.TryParse(w.Input, out int index) && index >= 0 && index < count;
+            var processor = Select(Enumerable.Range(0,count).Select(i => $"CPU {i}"),found ? index : -1,i =>
+            {
+                if (w.Label == $"CPU {w.Input}") w.Label = $"CPU {i}";
+                w.Input = i.ToString();
+                Commit();
+            });
+            Put(Field(found ? "Номер логического процессора" : "Выберите доступный процессор", processor));
+        }
         string? hint = w.Source switch
         {
-            Source.Ping => "Адрес узла · пусто для шлюза",
+            _ when w.Info.Host => "Адрес узла · пусто для шлюза",
             Source.Json => "Путь к полю в metrics.json",
             Source.Text => "Текст виджета",
             Source.Counter => "Локальный путь PDH",
@@ -75,9 +88,9 @@ sealed partial class MainWindow
         Put(colors.Space(0,0,0,14));
         Put(RangeField("Непрозрачность фона",0,100,w.Alpha,v => { w.Alpha=v; Adjust("alpha"); }));
         Put(RangeField("Скругление",0,100,w.Radius,v=> { w.Radius=v; Adjust("radius"); },""));
-        Put(Colors("Акцент",w.Accent,v=>w.Accent=v));
-        Put(Colors("Значение",w.Foreground,v=>w.Foreground=v));
-        Put(Colors("Фон",w.Background,v=>w.Background=v));
+        Put(ColorField(w,"Акцент","Цвет акцента",w.Accent,(item,v)=>item.Accent=v));
+        Put(ColorField(w,"Значение","Цвет значения",w.Foreground,(item,v)=>item.Foreground=v));
+        Put(ColorField(w,"Фон","Цвет фона",w.Background,(item,v)=>item.Background=v));
         Put(RangeField("Непрозрачность виджета",5,100,w.Opacity,v=> { w.Opacity=v; Adjust("opacity"); }));
         Put(Toggle("Значок",w.Icon,v=> { w.Icon=v; Commit(); }).Space(0,0,0,10));
         Section("Типографика");
@@ -95,7 +108,7 @@ sealed partial class MainWindow
         {
             Put(Split((-1,Field("Условие",Select(["Выше","Ниже"],w.Below ? 1 : 0,i =>{ w.Below=i==1; Commit(); })).Space(0,0,8,13)),
                 (-1,Number("Порог",w.Threshold,-1e12,1e12,v => { w.Threshold=v; Commit(); },false))));
-            Put(Colors("При срабатывании",w.AlertColor,v=>w.AlertColor=v));
+            Put(ColorField(w,"При срабатывании","Цвет предупреждения",w.AlertColor,(item,v)=>item.AlertColor=v,true));
         }
     }
 
@@ -104,26 +117,18 @@ sealed partial class MainWindow
             .Concat(Fonts.SystemFontFamilies.Select(f => f.Source).Where(s => s.Length <= 100 && s.IndexOfAny(['/', '\\', ':', '#', ',']) < 0))
             .Distinct().ToArray());
 
-    FrameworkElement Colors(string name,string current,Action<string> apply)
+    FrameworkElement ColorField(Widget w,string name,string title,string current,Action<Widget,string> apply,bool warning=false)
     {
         var chip = Box(null,current,5); chip.Width = chip.Height = 23;
         var hex = new TextBox { Text = current, MaxLength = 7, Width = 87, FontFamily = new FontFamily("Consolas") };
         hex.LostKeyboardFocus += (_,_) =>
         {
             var s = "#" + hex.Text.Trim().TrimStart('#').ToUpperInvariant();
-            if (Widget.IsColor(s) && s != current) { apply(s); Commit(); }
+            if (Widget.IsColor(s) && s != current) { apply(w,s); prefs.RememberColor(s); Commit(); }
             else hex.Text = current;
         };
         hex.KeyDown += (_,e) => { if (e.Key == Key.Enter) Keyboard.ClearFocus(); };
-        var choose = Btn(chip, () =>
-        {
-            using var dialog = new Forms.ColorDialog { FullOpen = true, Color = System.Drawing.ColorTranslator.FromHtml(current) };
-            if (dialog.ShowDialog() == Forms.DialogResult.OK)
-            {
-                var c=dialog.Color;
-                apply($"#{c.R:X2}{c.G:X2}{c.B:X2}"); Commit();
-            }
-        },"Выбрать цвет");
+        var choose = Btn(chip, () => PickColor(w,title,current,apply,warning),title);
         choose.Padding = new(4);
         return Pair(T(name,12,Muted),Row(choose.Space(0,0,5),hex)).Space(0,0,0,9);
     }

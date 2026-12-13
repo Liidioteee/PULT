@@ -38,7 +38,15 @@ sealed class Sampler : IDisposable
     public readonly FrameAccess Frames = new();
     readonly Dictionary<string, Counter> counters = [];
     readonly Dictionary<string, (long Received, long Sent)> traffic = [];
-    readonly Dictionary<string, (long Start, Task<Reading> Task, Reading Value)> pings = [];
+    readonly ForegroundMetrics foreground = new();
+    sealed class Probe(string target)
+    {
+        public readonly string Target = target;
+        public long Started;
+        public Task<Reading?>? Pending;
+        public PingHistory History = new();
+    }
+    readonly Dictionary<string, Probe> pings = [];
     long idle, cpu, previous;
     public long Started = Environment.TickCount64;
     public string FrameStatus => Frames.Status;
@@ -59,7 +67,8 @@ sealed class Sampler : IDisposable
             ["Session"] = new(null, Duration(tick - Interlocked.Read(ref Started))),
             ["Uptime"] = new(null, Duration(tick))
         };
-        bool Needs(Source s) => dashboard || widgets.Any(w => w.Source == s);
+        var sources = widgets.Select(w => w.Source).ToHashSet();
+        bool Needs(Source s) => dashboard || sources.Contains(s);
         if (GetSystemTimes(out long i, out long k, out long u))
         {
             var total = k + u;
@@ -71,6 +80,7 @@ sealed class Sampler : IDisposable
         {
             values["MemoryPercent"] = new(mem.Load);
             values["Memory"] = new((mem.Total - mem.Available) / 1073741824d);
+            values["MemoryFree"] = new(mem.Available / 1073741824d);
         }
         if (Needs(Source.Battery))
         {
@@ -82,17 +92,24 @@ sealed class Sampler : IDisposable
         if (Frames.Update(running && widgets.Any(w => w.Info.Frames)) is { } fps)
         {
             values["Fps"] = new(fps.Fps); values["FrameTime"] = new(fps.Ms); values["Low"] = new(fps.Low);
+            values["AverageFps"] = new(fps.Average);
+            values["PointLow"] = new(fps.PointLow);
+            values["FrameP99"] = new(fps.P99);
+            values["FrameMax"] = new(fps.Maximum);
+            values["SlowFrames"] = new(fps.SlowPercent);
         }
-        HashSet<string> requested = [];
+        Dictionary<string, Dictionary<string,double>> collected = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, double> Collect(string path)
         {
-            requested.Add(path);
+            if (collected.TryGetValue(path, out var sample)) return sample;
             if (!counters.TryGetValue(path, out var c)) counters[path] = c = new(path);
-            return c.Collect();
+            return collected[path] = c.Collect();
         }
-        if (Needs(Source.Gpu) || Needs(Source.Power) || Needs(Source.Temperature) || Needs(Source.Vram))
+        SystemMetrics.Read(values, Needs, Collect);
+        foreground.Read(values, Needs);
+        nvidia.Read(values, Needs);
+        if (Needs(Source.Gpu) && !values.ContainsKey("Gpu") || Needs(Source.Vram) && !values.ContainsKey("Vram"))
         {
-            nvidia.Read(values);
             if (Needs(Source.Gpu) && !values.ContainsKey("Gpu"))
             {
                 var engines = Collect(@"\GPU Engine(*)\Utilization Percentage");
@@ -111,7 +128,7 @@ sealed class Sampler : IDisposable
             var data = Collect(w.Input);
             if (data.Count > 0) values[w.Key] = new(data.Values.Sum());
         }
-        foreach (var key in counters.Keys.Except(requested).ToArray())
+        foreach (var key in counters.Keys.Where(key => !collected.ContainsKey(key)).ToArray())
         {
             counters[key].Dispose(); counters.Remove(key);
         }
@@ -126,7 +143,7 @@ sealed class Sampler : IDisposable
             }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException) { }
         }
-        var hosts = widgets.Where(w => w.Source == Source.Ping).Select(w => w.Input.Trim()).Distinct().ToList();
+        var hosts = widgets.Where(w => w.Info.Host).Select(w => w.Input.Trim()).Distinct().ToList();
         if (dashboard && !hosts.Contains("")) hosts.Add("");
         foreach (var key in pings.Keys.Except(hosts).ToArray()) pings.Remove(key);
         if (Needs(Source.Download) || Needs(Source.Upload) || hosts.Count > 0)
@@ -166,25 +183,32 @@ sealed class Sampler : IDisposable
         foreach (var host in hosts)
         {
             var target = host.Length == 0 ? gateway?.ToString() : host;
-            if (string.IsNullOrEmpty(target)) continue;
-            if (!pings.TryGetValue(host, out var p)) p = (tick, Measure(target), default);
-            else if (p.Task.IsCompleted)
+            if (string.IsNullOrEmpty(target)) { pings.Remove(host); continue; }
+            if (!pings.TryGetValue(host, out var p) || p.Target != target) pings[host] = p = new(target);
+            if (p.Pending is { IsCompleted:true } task)
             {
-                p.Value = p.Task.IsCompletedSuccessfully ? p.Task.Result : default;
-                if (tick - p.Start >= 1000) p = (tick, Measure(target), p.Value);
+                if (task.IsCompletedSuccessfully && task.Result is { } reply) p.History.Record(reply.Number);
+                else p.History = new();
+                p.Pending = null;
             }
-            pings[host] = p;
-            values["Ping:" + host] = p.Value;
+            if (p.Pending == null && (p.Started == 0 || tick - p.Started >= 1000))
+            {
+                p.Started = tick;
+                p.Pending = Measure(target);
+            }
+            values["Ping:" + host] = new(p.History.Latest);
+            values["Loss:" + host] = new(p.History.Loss);
+            values["Jitter:" + host] = new(p.History.Jitter);
         }
     }
 
-    static async Task<Reading> Measure(string address)
+    static async Task<Reading?> Measure(string address)
     {
         try
         {
             using var ping = new Ping();
             var response = await ping.SendPingAsync(address, 950).ConfigureAwait(false);
-            if (response.Status == IPStatus.Success) return new(response.RoundtripTime);
+            return new Reading(response.Status == IPStatus.Success ? response.RoundtripTime : null);
         }
         catch (Exception e) when (e is PingException or ArgumentException or SocketException or InvalidOperationException) { }
         return default;

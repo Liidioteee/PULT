@@ -27,11 +27,21 @@ sealed partial class MainWindow
         var d = Dialog("Добавить виджет",512,638);
         var layout = (DockPanel)d.Tag;
         var list = Stack();
+        var results = Scroll(list.Space(22,0,14,16)).Space(0,0,8,12);
+        var categories = Sensor.Catalog.Select(s => s.Category).Distinct().Prepend("Все группы").ToArray();
+        int group = 0;
         void Filter(string text)
         {
             list.Children.Clear();
-            foreach (var s in Sensor.All.Where(s => (s.Label + " " + s.Name).Contains(text.Trim(), StringComparison.OrdinalIgnoreCase)))
+            results.ScrollToTop();
+            string? heading = null;
+            foreach (var s in Sensor.Catalog.Where(s => (group == 0 || s.Category == categories[group]) && s.Matches(text)))
             {
+                if (heading != s.Category)
+                {
+                    heading = s.Category;
+                    list.Children.Add(Caption(heading).Space(2,8,0,9));
+                }
                 var row = Split((0,I(s.Icon,20,s.Color).Space(4,0,14)),(-1,T(s.Name,14,White,true)),
                     (0,T(s.Label,12,Muted).Space(0,0,16)),(0,I("plus",18,Green)));
                 var b = Btn(row,() =>
@@ -44,9 +54,10 @@ sealed partial class MainWindow
             if (list.Children.Count == 0) list.Children.Add(Paragraph("Ничего не найдено"));
         }
         var search = Entry("",Filter);
-        var top = Field("Поиск по названию или сокращению",search).Space(22,0,22,15);
+        var filter = Select(categories,0,i => { group = i; Filter(search.Text); });
+        var top = Split((-1,Field("Поиск датчика",search).Space(0,0,10)),(195,Field("Группа",filter))).Space(22,0,22,10);
         DockPanel.SetDock(top,Dock.Top); layout.Children.Add(top);
-        layout.Children.Add(Scroll(list.Space(22,0,14,16)).Space(0,0,8,12));
+        layout.Children.Add(results);
         Filter(""); d.Loaded += (_,_) => search.Focus(); d.ShowDialog();
     }
 
@@ -118,7 +129,7 @@ sealed partial class MainWindow
                     name.Text = profile.Name[..Math.Min(47,profile.Name.Length)]+" · "+DateTime.Now.ToString("HHmmss");
                 if (!Valid(false)) return;
                 profile.Name = name.Text.Trim();
-                if (profile.Widgets.Any(w => (w.Source == Source.Ping && w.Input.Trim()!="") || w.Source == Source.Counter)
+                if (profile.Widgets.Any(w => (w.Info.Host && w.Input.Trim()!="") || w.Source == Source.Counter)
                     && MessageBox.Show(d,"Профиль запрашивает пинг внешнего узла или локальные счётчики Windows. Разрешить чтение?",
                         "Источники профиля",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) return;
                 prefs.Profiles.Add(profile); d.Close(); Choose(prefs.Profiles.Count-1);
