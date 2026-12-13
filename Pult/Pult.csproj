@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- WPF requires per-monitor awareness before the first HWND is constructed. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Pult.ico</ApplicationIcon>
+    <PlatformTarget>x64</PlatformTarget>
+    <Version>1.1.0</Version>
+    <Product>PULT</Product>
+    <Company>Pult</Company>
+    <Description>Пульт игровых виджетов</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\*"/>
+    <Content Include="Vendor\PresentMon.exe;Vendor\PresentMon-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <InternalsVisibleTo Include="Pult.Tests" />
+  </ItemGroup>
+  <Target Name="PublishRuntimeNotices" AfterTargets="Publish" Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <CorePack Include="@(ResolvedRuntimePack)" Condition="'%(Identity)' == 'Microsoft.NETCore.App.Runtime.win-x64'" />
+      <DesktopPack Include="@(ResolvedRuntimePack)" Condition="'%(Identity)' == 'Microsoft.WindowsDesktop.App.Runtime.win-x64'" />
+    </ItemGroup>
+    <Copy SourceFiles="%(CorePack.PackageDirectory)\LICENSE.TXT" DestinationFiles="$(PublishDir)Vendor\NET-LICENSE.txt" />
+    <Copy SourceFiles="%(CorePack.PackageDirectory)\THIRD-PARTY-NOTICES.TXT" DestinationFiles="$(PublishDir)Vendor\NET-THIRD-PARTY-NOTICES.txt" />
+    <Copy SourceFiles="%(DesktopPack.PackageDirectory)\LICENSE" DestinationFiles="$(PublishDir)Vendor\Desktop-LICENSE.txt" />
+  </Target>
+</Project>

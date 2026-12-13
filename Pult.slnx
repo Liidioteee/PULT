@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Pult/Pult.csproj" />
+  <Project Path="Pult.Tests/Pult.Tests.csproj" />
+</Solution>
